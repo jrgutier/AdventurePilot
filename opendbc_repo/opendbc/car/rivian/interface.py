@@ -12,6 +12,9 @@ class CarInterface(CarInterfaceBase):
   CarController = CarController
   RadarInterface = RadarInterface
 
+  # the EPAS and VDM fault on a stale or skipped control message, re-send frames the panda blocked
+  RESEND_BLOCKED = True
+
   @staticmethod
   def _apply_angle_caps(ret: structs.CarParams):
     # Everything angle-specific in CarParams lives here, so a base truck (no xnor extreme angle
