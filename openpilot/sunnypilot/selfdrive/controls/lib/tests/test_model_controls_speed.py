@@ -22,6 +22,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import (LongitudinalP
                                                                    A_CRUISE_MIN, A_CRUISE_MIN_SPEED_CAP, MODEL_SWITCH_JERK,
                                                                    MODEL_SWITCH_MIN_SPEED, MODEL_SWITCH_REFRESH_FRAMES)
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP, LongitudinalPlanSource as TargetSource
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 
 Source = log.LongitudinalPlan.LongitudinalPlanSource
 
@@ -37,13 +38,13 @@ class DeterministicMPC:
     self.a_solution = np.full(len(T_IDXS_MPC), accel)
     self.j_solution = np.zeros(len(T_IDXS_MPC) - 1)
 
-  def set_weights(self, prev_accel_constraint, personality):
+  def set_weights(self, prev_accel_constraint, personality, jerk_factor_override=None):
     pass
 
   def set_cur_state(self, v, a):
     pass
 
-  def update(self, model, radar, personality):
+  def update(self, model, radar, personality, t_follow_override=None):
     pass
 
 
@@ -95,6 +96,8 @@ def _planner(monkeypatch, raw, cruise, lead):
   planner.last_plan_source = Source.cruise
   planner.params = SettingParams()
   planner.model_controls_speed = True
+  planner.very_aggressive_active = False
+  planner.stop_hold = StopHold()
   planner.model_switch_frame = 0
   planner.model_switch_blending = False
   planner.model_switch_prev_a = 0.0
