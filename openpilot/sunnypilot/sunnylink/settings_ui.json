@@ -89,7 +89,7 @@
                   "widget": "toggle",
                   "needs_onroad_cycle": true,
                   "title": "Use enhanced Rivian MADS",
-                  "description": "Adds to MADS on Rivian: one click up on the stalk turns steering assist on and two quick clicks turn it off, every brake mode can be chosen, shifting into Park or Reverse or a full stalk pull switches MADS off, and a minimum speed to engage can be set. When off, MADS works as in stock sunnypilot: the brake turns steering assist off and it comes back with cruise.",
+                  "description": "Adds to MADS on Rivian: one click up on the stalk turns steering assist on, and two quick clicks or a full pull then a click turn it off. Every brake mode can be chosen, shifting into Park or Reverse or a full stalk pull switches MADS off, and a minimum speed to engage can be set. When off, MADS works as in stock sunnypilot: the brake turns steering assist off and it comes back with cruise.",
                   "enablement": [
                     {
                       "type": "offroad_only"

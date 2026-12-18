@@ -156,12 +156,38 @@ class TestStalkControls:
     self._step(cs, IDLE)
     assert self._tap(cs) == [(ButtonType.lkas, True)]
 
-  def test_push_through_to_up2_between_taps_is_not_a_double_tap(self):
+  def _pull(self, cs, held=1, idle_after=20):
+    """A full pull to UP_2 held for `held` frames, then IDLE for idle_after frames."""
+    self._step(cs, UP_1)
+    for _ in range(held):
+      self._step(cs, UP_2)
+    for _ in range(idle_after):
+      self._step(cs, IDLE)
+
+  def test_tap_soon_after_a_full_pull_is_a_double_tap(self):
+    # the pull already turned MADS off: the tap after it must not turn it back on
     cs = self._make(enhanced=True)
     self._step(cs, IDLE)
-    self._tap(cs, idle_after=10)
-    self._step(cs, UP_1)
-    self._step(cs, UP_2)
+    self._pull(cs)
+    assert self._tap(cs) == DOUBLE_TAP
+
+  def test_double_tap_window_after_a_pull_runs_from_the_release(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    self._pull(cs, held=DOUBLE_TAP_FRAMES * 2)
+    assert self._tap(cs) == DOUBLE_TAP
+
+  def test_tap_after_the_window_following_a_pull_is_a_single_tap(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    self._pull(cs, idle_after=DOUBLE_TAP_FRAMES + 5)
+    assert self._tap(cs) == [(ButtonType.lkas, True)]
+
+  def test_stalk_down_after_a_pull_is_not_a_double_tap(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    self._pull(cs)
+    self._step(cs, DOWN_1)
     self._step(cs, IDLE)
     assert self._tap(cs) == [(ButtonType.lkas, True)]
 

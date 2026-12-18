@@ -148,8 +148,13 @@ class CarStateExt:
         self._lkas_pending = True
         self._lkas_pending_suppressed = disengage_on_brake and ret.cruiseState.enabled
 
-      # A stalk down, or a push through to UP_2, between two up-taps means they are not a double tap.
-      if vdm in (2, 3, 4):
+      # A full pull to UP_2 already turns MADS off and counts as the first tap, so an up-tap soon after it is
+      # released does not turn MADS back on (the window runs from the release). A stalk down between two taps
+      # means they are not a double tap.
+      if vdm == 2:
+        self._double_tap_armed = True
+        self._frames_since_tap = 0
+      elif vdm in (3, 4):
         self._double_tap_armed = False
 
       # Signal UP_2 state via altButton2 so car_specific.py can fire lkasDisable

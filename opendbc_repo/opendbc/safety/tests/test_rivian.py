@@ -165,29 +165,37 @@ class TestRivianSafetyBase(common.CarSafetyTest, common.VehicleSpeedSafetyTest, 
     just before or just after that heartbeat exit must stay granted while openpilot's heartbeat catches up."""
     if not self.ENHANCED_MADS:
       self.skipTest("the stalk is the MADS button only with enhanced MADS")
-    for ticks_before_retap in (2, 3):
-      with self.subTest(ticks_before_retap=ticks_before_retap):
-        self._reset_safety_hooks()
-        self.safety.set_mads_params(True, False, False)
-        self._rx(self._pcm_status_msg(False))
-        self.safety.set_heartbeat_engaged_mads(True)
-        self._stalk_tap()
-        self.assertTrue(self.safety.get_controls_allowed_lateral())
+    for off_gesture in ("double_tap", "pull_then_tap"):
+      for ticks_before_retap in (2, 3):
+        with self.subTest(off_gesture=off_gesture, ticks_before_retap=ticks_before_retap):
+          self._check_off_gesture_then_retap(off_gesture, ticks_before_retap)
 
-        self._stalk_tap()
-        self._stalk_tap()
-        self.safety.set_heartbeat_engaged_mads(False)
-        for _ in range(ticks_before_retap):
-          self.safety.mads_heartbeat_check()
-        self.assertEqual(ticks_before_retap < 3, self.safety.get_controls_allowed_lateral())
+  def _check_off_gesture_then_retap(self, off_gesture, ticks_before_retap):
+    self._reset_safety_hooks()
+    self.safety.set_mads_params(True, False, False)
+    self._rx(self._pcm_status_msg(False))
+    self.safety.set_heartbeat_engaged_mads(True)
+    self._stalk_tap()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
 
-        self._stalk_tap()
-        self.safety.mads_heartbeat_check()
-        self.assertTrue(self.safety.get_controls_allowed_lateral(), "heartbeat one tick behind the re-tap")
-        self.safety.set_heartbeat_engaged_mads(True)
-        for _ in range(5):
-          self.safety.mads_heartbeat_check()
-        self.assertTrue(self.safety.get_controls_allowed_lateral())
+    if off_gesture == "pull_then_tap":
+      for req in (1, 2, 1, 0):  # a full pull to UP_2 and back
+        self._rx(self._stalk_msg(req))
+    else:
+      self._stalk_tap()
+    self._stalk_tap()
+    self.safety.set_heartbeat_engaged_mads(False)
+    for _ in range(ticks_before_retap):
+      self.safety.mads_heartbeat_check()
+    self.assertEqual(ticks_before_retap < 3, self.safety.get_controls_allowed_lateral())
+
+    self._stalk_tap()
+    self.safety.mads_heartbeat_check()
+    self.assertTrue(self.safety.get_controls_allowed_lateral(), "heartbeat one tick behind the re-tap")
+    self.safety.set_heartbeat_engaged_mads(True)
+    for _ in range(5):
+      self.safety.mads_heartbeat_check()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
 
   def test_mads_parameter_reinitialization_and_bus(self):
     for reinitialize in (False, True):
