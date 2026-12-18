@@ -231,23 +231,15 @@ class TestLateralMismatchCounter(OpenpilotTestCase):
 # brand restrictions
 
 class TestBrandSteeringModeRestrictions(OpenpilotTestCase):
-  def test_rivian_gets_the_full_steering_mode_choice(self, mocker):
-    """Rivian is deliberately NOT in the limited-brands list (helpers.py get_mads_limited_brands).
-
-    Upstream restricts it to DISENGAGE-only; this fork's Rivian MADS port has consistent
-    engage/disengage signals, so the driver keeps all three modes. This test used to assert
-    the upstream behaviour and had been failing ever since Rivian was removed from that list,
-    which meant the whole MADS suite was permanently red and could not signal a real
-    regression. Inverted rather than deleted so that re-adding Rivian to the limited list
-    fails here instead of silently taking the choice away from the driver.
-    """
+  def test_rivian_without_enhanced_mads_is_disengage_only(self, mocker):
+    """AdventurePilot af8b4161e9: the full steering-mode choice comes with "Use enhanced Rivian MADS"
+    (the stalk and its consistent engage/disengage signals). Without it Rivian is Disengage only."""
     CP = structs.CarParams()
     CP.brand = "rivian"
     CP_SP = structs.CarParamsSP()
     params = mocker.MagicMock()
     params.get.return_value = MadsSteeringModeOnBrake.PAUSE
-    assert read_steering_mode_param(CP, CP_SP, params) == MadsSteeringModeOnBrake.PAUSE
-    params.get.assert_called()
+    assert read_steering_mode_param(CP, CP_SP, params) == MadsSteeringModeOnBrake.DISENGAGE
 
   def test_rivian_enhanced_mads_uses_param(self, mocker):
     CP = structs.CarParams()
