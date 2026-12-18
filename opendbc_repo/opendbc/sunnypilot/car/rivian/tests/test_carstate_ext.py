@@ -27,6 +27,7 @@ def _make_can_parsers(scroll: int) -> dict:
         "RightButton_RightClick": 0,
         "RightButton_LeftClick": 0,
       },
+      "BSM_BlindSpotIndicator_Fwd": {"BSM_BlindSpotIndicator_Left": 0, "BSM_BlindSpotIndicator_Right": 0},
     }),
     Bus.adas: _MockParser({"Cluster": {"Cluster_Unit": 1}}),
     Bus.pt: _MockParser({"VDM_AdasSts": {"VDM_UserAdasRequest": 0}}),
@@ -48,7 +49,6 @@ class TestRivianScrollWheelDirection(OpenpilotTestCase):
     super().setUp()
     CP = structs.CarParams()
     CP.openpilotLongitudinalControl = True
-    CP.enableBsm = False
     CP_SP = structs.CarParamsSP()
     CP_SP.flags = RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE
     self.ext = CarStateExt(CP, CP_SP)
