@@ -9,6 +9,7 @@ from openpilot.cereal import log, custom
 
 from opendbc.car import structs
 from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 from openpilot.common.params import Params
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param, MADS_NO_ACC_MAIN_BUTTON
 from openpilot.sunnypilot.mads.state import StateMachine, GEARS_ALLOW_PAUSED_SILENT
@@ -50,6 +51,10 @@ class ModularAssistiveDrivingSystem:
 
     if self.CP.brand in MADS_NO_ACC_MAIN_BUTTON:
       self.no_main_cruise = True
+
+    # Rivian enhanced MADS: the stalk up-tap (lkas) only turns lateral on; a double tap turns it off
+    # (sent as an UP_2 press, which car_specific.py turns into lkasDisable). The panda treats the tap the same way (mads.h).
+    self.lkas_enables_only = self.CP.brand == "rivian" and bool(self.CP_SP.flags & RivianFlagsSP.ENHANCED_MADS)
 
     # read params on init
     self.enabled_toggle = self.params.get_bool("Mads")
@@ -172,13 +177,14 @@ class ModularAssistiveDrivingSystem:
         if not self.selfdrive.enabled and self.selfdrive.enabled_prev:
           self.events_sp.add(EventNameSP.manualLongitudinalRequired)
       if be.type == ButtonType.lkas and be.pressed and (CS.cruiseState.available or self.allow_always):
-        if self.enabled:
-          if self.selfdrive.enabled:
-            self.events_sp.add(EventNameSP.manualSteeringRequired)
-          else:
-            self.events_sp.add(EventNameSP.lkasDisable)
-        else:
+        if not self.enabled:
           self.events_sp.add(EventNameSP.lkasEnable)
+        elif self.lkas_enables_only:
+          pass
+        elif self.selfdrive.enabled:
+          self.events_sp.add(EventNameSP.manualSteeringRequired)
+        else:
+          self.events_sp.add(EventNameSP.lkasDisable)
 
     if not CS.cruiseState.available and not self.no_main_cruise:
       self.events.remove(EventName.buttonEnable)

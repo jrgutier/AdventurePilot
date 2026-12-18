@@ -286,3 +286,34 @@ class TestBrandSteeringModeRestrictions(OpenpilotTestCase):
     params = mocker.MagicMock()
     params.get = mocker.MagicMock(return_value=MadsSteeringModeOnBrake.REMAIN_ACTIVE)
     assert read_steering_mode_param(CP, CP_SP, params) == MadsSteeringModeOnBrake.REMAIN_ACTIVE
+
+
+# Rivian enhanced MADS: a stalk up-tap only turns lateral on; the double tap that turns it off is car_specific's
+
+class TestRivianStalkTapEnablesOnly(OpenpilotTestCase):
+  def _mads(self, mocker, enhanced=True, enabled=True, selfdrive_enabled=False):
+    mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
+    sd.CP.brand = "rivian"
+    if enhanced:
+      sd.CP_SP.flags |= RivianFlagsSP.ENHANCED_MADS.value
+    mads = ModularAssistiveDrivingSystem(sd)
+    mads.enabled_toggle = True
+    mads.enabled = enabled
+    sd.enabled = selfdrive_enabled
+    return mads, sd
+
+  def _tap_events(self, mads, sd):
+    cs = make_car_state(v_ego=10.0)
+    cs.buttonEvents = [structs.CarState.ButtonEvent(pressed=True, type=structs.CarState.ButtonEvent.Type.lkas)]
+    mads.update_events(cs)
+    return {e for e in (EventNameSP.lkasEnable, EventNameSP.lkasDisable, EventNameSP.manualSteeringRequired) if sd.events_sp.has(e)}
+
+  def test_tap_turns_lateral_on(self, mocker):
+    assert self._tap_events(*self._mads(mocker, enabled=False)) == {EventNameSP.lkasEnable}
+
+  def test_tap_never_turns_lateral_off(self, mocker):
+    assert self._tap_events(*self._mads(mocker, enabled=True)) == set()
+    assert self._tap_events(*self._mads(mocker, enabled=True, selfdrive_enabled=True)) == set()
+
+  def test_without_enhanced_mads_the_tap_still_toggles(self, mocker):
+    assert self._tap_events(*self._mads(mocker, enhanced=False, enabled=True)) == {EventNameSP.lkasDisable}

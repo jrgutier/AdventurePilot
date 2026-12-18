@@ -32,8 +32,9 @@ STATUS_CHECK_COMPATIBILITY = tr("Start the vehicle to check vehicle compatibilit
 DEFAULT_TO_OFF = tr("This feature defaults to OFF, and does not allow selection due to vehicle limitations.")
 DEFAULT_TO_ON = tr("This feature defaults to ON, and does not allow selection due to vehicle limitations.")
 STATUS_DISENGAGE_ONLY = tr("This platform only supports Disengage mode due to vehicle limitations.")
-RIVIAN_ENHANCED_MADS_DESC = tr("Adds to MADS on Rivian: one click up on the stalk turns steering assist on or off, every brake mode can be " +
-                               "chosen, shifting into Park or Reverse or a full stalk pull switches MADS off, and a minimum speed to " +
+RIVIAN_ENHANCED_MADS_DESC = tr("Adds to MADS on Rivian: one click up on the stalk turns steering assist on and two quick clicks " +
+                               "turn it off, every brake mode can be chosen, shifting into Park or Reverse or a full stalk pull " +
+                               "switches MADS off, and a minimum speed to " +
                                "engage can be set. When off, MADS works as in stock sunnypilot: the brake turns steering assist off " +
                                "and it comes back with cruise. Takes effect after changing from OffRoad to OnRoad.")
 # Brand-specific policy sets keep UI restrictions extensible:

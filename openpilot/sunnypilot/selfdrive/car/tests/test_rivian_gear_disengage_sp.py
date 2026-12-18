@@ -11,13 +11,14 @@ frame N loses the race against silentLkasDisable, frame N+1 wins because
 transition_paused_state() is already a no-op. These tests pin that two-frame shape, since
 it is timing-sensitive and easy to break without noticing.
 """
-from openpilot.cereal import custom
+from openpilot.cereal import custom, log
 from opendbc.car import structs
 from openpilot.selfdrive.selfdrived.events import Events
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 
 EventNameSP = custom.OnroadEventSP.EventName
+EventName = log.OnroadEvent.EventName
 ButtonType = structs.CarState.ButtonEvent.Type
 GearShifter = structs.CarState.GearShifter
 
@@ -77,3 +78,36 @@ class TestRivianGearDisengage:
   def test_enhanced_mads_off_never_disengages(self):
     # with "Use enhanced Rivian MADS" off, MADS is stock: no UP_2, Park or Reverse disengage
     assert _disables([DRIVE, REVERSE, REVERSE, PARK, PARK, DRIVE], enhanced=False, up2_on_first_frame=True) == [False] * 6
+
+
+class TestRivianStalkDoubleTap:
+  def _frames(self, buttons, enhanced=True, frames=2):
+    """lkasDisable and pcmEnable-blocked, per frame, with the given button events on the first frame only."""
+    CP = structs.CarParams.new_message()
+    CP.brand = 'rivian'
+    CP_SP = structs.CarParamsSP()
+    if enhanced:
+      CP_SP.flags |= RivianFlagsSP.ENHANCED_MADS.value
+    ev = CarSpecificEventsSP(CP, CP_SP)
+    out = []
+    for i in range(frames):
+      CS = structs.CarState.new_message()
+      CS.gearShifter = DRIVE
+      if i == 0:
+        CS.buttonEvents = [structs.CarState.ButtonEvent(pressed=p, type=t) for t, p in buttons]
+      events = Events()
+      events.add(EventName.pcmEnable)
+      events_sp = ev.update(CS, events)
+      out.append((events_sp.has(EventNameSP.lkasDisable), not events.has(EventName.pcmEnable)))
+    return out
+
+  def test_double_tap_turns_mads_off_without_holding_off_cruise(self):
+    double_tap = [(ButtonType.altButton2, True), (ButtonType.altButton2, False)]
+    assert self._frames(double_tap) == [(True, False), (False, False)]
+
+  def test_single_tap_does_not(self):
+    assert self._frames([(ButtonType.lkas, True)]) == [(False, False), (False, False)]
+
+  def test_needs_enhanced_mads(self):
+    double_tap = [(ButtonType.altButton2, True), (ButtonType.altButton2, False)]
+    assert self._frames(double_tap, enhanced=False) == [(False, False), (False, False)]

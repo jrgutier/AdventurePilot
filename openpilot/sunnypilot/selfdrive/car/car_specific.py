@@ -93,7 +93,7 @@ class CarSpecificEventsSP:
         for be in CS.buttonEvents:
           if be.type == ButtonType.altButton2:
             self._rivian_up2_active = be.pressed
-            # UP_2 is a full-cancel gesture: disengage MADS lateral so it doesn't
+            # UP_2, or a double up-tap (sent as an UP_2 press and release), is a full-cancel gesture: disengage MADS lateral so it doesn't
             # persist in Mode B after ACC cancels. lkasDisable is ET.USER_DISABLE
             # and works from any active MADS state (enabled, overriding, etc.).
             if be.pressed:

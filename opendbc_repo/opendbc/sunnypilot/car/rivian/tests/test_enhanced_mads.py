@@ -9,12 +9,13 @@ from types import SimpleNamespace
 from opendbc.car import Bus, structs
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from opendbc.sunnypilot.car.interfaces import _initialize_rivian_enhanced_mads
-from opendbc.sunnypilot.car.rivian.carstate_ext import CarStateExt
+from opendbc.sunnypilot.car.rivian.carstate_ext import CarStateExt, DOUBLE_TAP_FRAMES, TAP_DEBOUNCE_FRAMES
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP, RivianSafetyFlagsSP
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
-IDLE, UP_1, UP_2 = 0, 1, 2
+IDLE, UP_1, UP_2, DOWN_1 = 0, 1, 2, 3
+DOUBLE_TAP = [(ButtonType.altButton2, True), (ButtonType.altButton2, False)]
 
 
 class TestEnhancedMadsSetting:
@@ -46,6 +47,7 @@ class TestEnhancedMadsSetting:
 class _FakeParser:
   def __init__(self):
     self.vl = {"VDM_AdasSts": {"VDM_UserAdasRequest": IDLE}}
+    self.vl_all = {"VDM_AdasSts": {"VDM_UserAdasRequest": [IDLE]}}
 
 
 class TestStalkControls:
@@ -61,6 +63,9 @@ class TestStalkControls:
     cs.CP, cs.CP_SP = CP, CP_SP
     cs.vdm_user_adas_request = 0
     cs._lkas_pending = False
+    cs._lkas_pending_suppressed = False
+    cs._frames_since_tap = DOUBLE_TAP_FRAMES + 1
+    cs._double_tap_armed = False
     cs.acc_fault_recorder = SimpleNamespace(update=lambda *a: None)
     self.parser = _FakeParser()
     self.parsers = {Bus.pt: self.parser, Bus.cam: self.parser}
@@ -68,6 +73,7 @@ class TestStalkControls:
 
   def _step(self, cs, vdm, cruise=False):
     self.parser.vl["VDM_AdasSts"]["VDM_UserAdasRequest"] = vdm
+    self.parser.vl_all["VDM_AdasSts"]["VDM_UserAdasRequest"] = [vdm]
     ret = structs.CarState()
     ret.cruiseState.enabled = cruise
     cs.update_ext(ret, self.parsers)
@@ -102,3 +108,66 @@ class TestStalkControls:
     self._step(cs, IDLE, cruise=True)
     self._step(cs, UP_1, cruise=True)
     assert self._step(cs, UP_1, cruise=True) == [(ButtonType.lkas, True)]
+
+  def _tap(self, cs, cruise=False, idle_after=1):
+    """One up-tap (UP_1, then IDLE for idle_after frames); returns every event it produced."""
+    events = self._step(cs, UP_1, cruise)
+    for _ in range(idle_after):
+      events += self._step(cs, IDLE, cruise)
+    return events
+
+  def test_single_tap_only_ever_sends_lkas(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    assert self._tap(cs, idle_after=DOUBLE_TAP_FRAMES + 5) == [(ButtonType.lkas, True)]
+    assert self._tap(cs, idle_after=DOUBLE_TAP_FRAMES + 5) == [(ButtonType.lkas, True)]
+
+  def test_double_tap_sends_an_up2_press_and_release_not_lkas(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    assert self._tap(cs, idle_after=20) == [(ButtonType.lkas, True)]
+    assert self._tap(cs) == DOUBLE_TAP
+
+  def test_tap_after_a_double_tap_starts_over(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    self._tap(cs, idle_after=20)
+    assert self._tap(cs, idle_after=20) == DOUBLE_TAP
+    assert self._tap(cs) == [(ButtonType.lkas, True)]
+
+  def test_second_tap_after_the_window_is_a_new_single_tap(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    self._tap(cs, idle_after=DOUBLE_TAP_FRAMES)
+    assert self._tap(cs) == [(ButtonType.lkas, True)]
+
+  def test_contact_bounce_is_not_a_second_tap(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    assert self._tap(cs, idle_after=TAP_DEBOUNCE_FRAMES - 4) == [(ButtonType.lkas, True)]
+    assert self._tap(cs, idle_after=20) == []
+    assert self._tap(cs) == DOUBLE_TAP
+
+  def test_stalk_down_between_taps_is_not_a_double_tap(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    self._tap(cs, idle_after=10)
+    self._step(cs, DOWN_1)
+    self._step(cs, IDLE)
+    assert self._tap(cs) == [(ButtonType.lkas, True)]
+
+  def test_push_through_to_up2_between_taps_is_not_a_double_tap(self):
+    cs = self._make(enhanced=True)
+    self._step(cs, IDLE)
+    self._tap(cs, idle_after=10)
+    self._step(cs, UP_1)
+    self._step(cs, UP_2)
+    self._step(cs, IDLE)
+    assert self._tap(cs) == [(ButtonType.lkas, True)]
+
+  def test_suppressed_tap_still_counts_toward_a_double_tap(self):
+    # DISENGAGE mode with ACC on: the first tap sends no lkas, but the second still turns MADS off
+    cs = self._make(enhanced=True, disengage_on_brake=True)
+    self._step(cs, IDLE, cruise=True)
+    assert self._tap(cs, cruise=True, idle_after=20) == []
+    assert self._tap(cs, cruise=True) == DOUBLE_TAP

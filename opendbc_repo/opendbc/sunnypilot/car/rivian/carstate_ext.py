@@ -20,6 +20,11 @@ ButtonType = structs.CarState.ButtonEvent.Type
 MAX_SET_SPEED = 85 * CV.MPH_TO_MS
 MIN_SET_SPEED = 20 * CV.MPH_TO_MS
 
+# Stalk up-taps, counted in update_stalk_controls calls (100 Hz): a second tap within 0.6 s is a double tap,
+# and a re-press within 0.1 s is contact bounce, not a tap.
+DOUBLE_TAP_FRAMES = 60
+TAP_DEBOUNCE_FRAMES = 10
+
 # Maps the physical scroll direction onto the personality axis. Asserted from logs;
 # flip this one constant if on-vehicle test shows the toggle stepping the wrong way.
 RIVIAN_DIRECTION_SIGN: int = -1
@@ -38,6 +43,9 @@ class CarStateExt:
     self.decrease_counter = 0
     self.vdm_user_adas_request = 0
     self._lkas_pending = False
+    self._lkas_pending_suppressed = False
+    self._frames_since_tap = DOUBLE_TAP_FRAMES + 1
+    self._double_tap_armed = False
     self.acc_fault_recorder = AccFaultRecorder()
     # lazy openpilot import: opendbc must stay importable standalone (safety test suite)
     from openpilot.common.params import Params
@@ -120,24 +128,29 @@ class CarStateExt:
     # Every sample in this cycle's batch, not just the last one cp.vl would expose.
     # All of the logic below is edge detection against self.vdm_user_adas_request, so it
     # must run once per sample or a transition inside the batch is lost.
+    self._frames_since_tap += 1
     for vdm in self._stalk_samples(cp):
-      # Emit the deferred lkas event only if the current frame is not UP_2.
-      # This 1-frame lookahead prevents the CAN transition through UP_1 on the
-      # way to UP_2 from accidentally engaging or changing MADS state.
+      # Resolve an UP_1 tap one frame later, once it is clear the stalk is not on its way to UP_2.
+      # A single tap sends lkas, which only ever turns MADS lateral on; a second tap within
+      # DOUBLE_TAP_FRAMES turns it off the way a push to UP_2 does (altButton2, see _up_tap).
       if self._lkas_pending:
         if vdm != 2:
-          button_events.append(structs.CarState.ButtonEvent(pressed=True, type=ButtonType.lkas))
+          button_events += self._up_tap(self._lkas_pending_suppressed)
         self._lkas_pending = False
 
       # UP_1 rising edge (from IDLE or DOWN only, not from UP_2 release).
-      # In DISENGAGE mode with ACC active, suppress: UP_1 cancels Rivian ACC natively
-      # and pcmDisable is stripped by mads.update_events(), leaving MADS in Mode B.
-      # Generating lkas here would also fire manualSteeringRequired and kill MADS.
+      # In DISENGAGE mode with ACC active, the tap still counts toward a double tap but sends no lkas:
+      # UP_1 cancels Rivian ACC natively, and the panda only counts UP_1 as the MADS button while ACC
+      # is off (rivian.h), so enabling lateral here would leave openpilot and the panda out of step.
       # The brake mode comes from alternativeExperience, which card sets after this object is built.
       disengage_on_brake = bool(self.CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE)
       if vdm == 1 and self.vdm_user_adas_request not in (1, 2):
-        if not (disengage_on_brake and ret.cruiseState.enabled):
-          self._lkas_pending = True
+        self._lkas_pending = True
+        self._lkas_pending_suppressed = disengage_on_brake and ret.cruiseState.enabled
+
+      # A stalk down, or a push through to UP_2, between two up-taps means they are not a double tap.
+      if vdm in (2, 3, 4):
+        self._double_tap_armed = False
 
       # Signal UP_2 state via altButton2 so car_specific.py can fire lkasDisable
       # and suppress pcmEnable. UP_2 disengages ACC; without this, MADS can persist
@@ -150,6 +163,19 @@ class CarStateExt:
       self.vdm_user_adas_request = vdm
 
     return button_events
+
+  def _up_tap(self, suppressed: bool) -> list:
+    if self._frames_since_tap <= TAP_DEBOUNCE_FRAMES:
+      return []
+    double = self._double_tap_armed and self._frames_since_tap <= DOUBLE_TAP_FRAMES
+    self._double_tap_armed = not double
+    self._frames_since_tap = 0
+    if double:
+      # the UP_2 press car_specific.py turns into lkasDisable, released in the same frame so its
+      # "UP_2 held" pcmEnable block does not stick (car.capnp has no spare button type for this)
+      return [structs.CarState.ButtonEvent(pressed=True, type=ButtonType.altButton2),
+              structs.CarState.ButtonEvent(pressed=False, type=ButtonType.altButton2)]
+    return [] if suppressed else [structs.CarState.ButtonEvent(pressed=True, type=ButtonType.lkas)]
 
   def update_longitudinal_upgrade(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> list:
     cp_park = can_parsers[Bus.alt]
