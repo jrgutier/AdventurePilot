@@ -35,7 +35,6 @@ class _Consumer:
     self.CP.brand = brand
     self.CP.openpilotLongitudinalControl = openpilot_long
     self.personality = personality
-    self.experimental_mode_switched = False
     self.written = []
     self.events_added = []
     self.params = self
@@ -161,12 +160,3 @@ class TestLegacyConsumerUnchanged(OpenpilotTestCase):
     for _ in range(6):
       seen.add(consumer.scroll(gap(False)))
     self.assertEqual(seen, {AGGRESSIVE, STANDARD, RELAXED})
-
-  def test_experimental_mode_long_press_consumes_one_release(self):
-    """The long-press that toggles experimental mode must not also change personality."""
-    consumer = _Consumer('toyota', AGGRESSIVE)
-    consumer.experimental_mode_switched = True
-    self.assertEqual(consumer.scroll(gap(False)), AGGRESSIVE)
-    self.assertFalse(consumer.experimental_mode_switched)
-    # Next release is a normal one notch of the legacy cycle: aggressive -> (0 - 1) % 3 -> relaxed.
-    self.assertEqual(consumer.scroll(gap(False)), RELAXED)

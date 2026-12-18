@@ -8,11 +8,10 @@ import math
 from enum import StrEnum
 
 from opendbc.car import Bus, structs
-from openpilot.common.params import Params
-from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param
 from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.rivian.values import DBC
+from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from opendbc.sunnypilot.car.rivian.acc_fault_recorder import AccFaultRecorder
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 
@@ -40,18 +39,11 @@ class CarStateExt:
     self.vdm_user_adas_request = 0
     self._lkas_pending = False
     self.acc_fault_recorder = AccFaultRecorder()
-    # First-ever drive on this device: seed the Rivian default of DISENGAGE.
-    # CarParamsPersistent is written by card.py AFTER the CarInterface (and so this constructor) is built, and it has
-    # no registered default, so manager_init's "fill unset params with their default" loop never touches it. It is
-    # therefore unset only on a device that has never completed a drive, which is the one moment we can be sure the
-    # user has never had a MadsSteeringMode to lose. Also guarded on the value still being the stock default, so a
-    # choice made in settings while parked, before that first drive, is not overwritten either.
-    params = Params()
-    if params.get("CarParamsPersistent") is None and params.get("MadsSteeringMode", return_default=True) == MadsSteeringModeOnBrake.REMAIN_ACTIVE:
-      params.put("MadsSteeringMode", MadsSteeringModeOnBrake.DISENGAGE, block=True)
-    self.steering_mode_on_brake = read_steering_mode_param(CP, CP_SP, params)
+    # lazy openpilot import: opendbc must stay importable standalone (safety test suite)
+    from openpilot.common.params import Params
 
-    self._resume_enabled: bool = Params().get_bool("RivianResumeEnabled")
+    params = Params()
+    self._resume_enabled: bool = params.get_bool("RivianResumeEnabled")
     self.last_active_set_speed: float | None = None
     self._prev_cruise_enabled: bool = False
     self._resume_eligible: bool = False
@@ -59,6 +51,38 @@ class CarStateExt:
     self._prev_stalk_down2: bool = False
     self._prev_stalk_down: bool = False
     self._frames_since_acc_on: int = 0
+
+    # A short press acts on release, so holding the button no longer also nudges the speed by one.
+    self._increase_long_pressed: bool = False
+    self._decrease_long_pressed: bool = False
+    # Shifts the grid a long press snaps to, so it can land on the numbers the driver actually wants.
+    self.cruise_button_offset = max(0, min(6, params.get("RivianCruiseButtonOffset", return_default=True)))
+
+    # What the driver actually sees on the speedometer, mirrored from speed_renderer.py, so the set
+    # speed can be snapped to that number rather than to the dash cluster's own.
+    self._params = params
+    self._speed_pref_counter = 0
+    # the comma 4 speedometer always shows the cluster speed, whatever Always Display True Speed says
+    try:
+      from openpilot.common.hardware import HARDWARE
+      self._shows_true_speed_setting = HARDWARE.get_device_type() != "mici"
+    except ImportError:  # opendbc on its own (its test suite): no device to ask
+      self._shows_true_speed_setting = True
+    self._refresh_speed_prefs()
+
+  def _refresh_speed_prefs(self) -> None:
+    self._true_v_ego_ui = self._shows_true_speed_setting and self._params.get_bool("TrueVEgoUI")
+    self._live_speed_correction = self._params.get_bool("SPLiveSpeedCorrectionEnabled")
+    raw_spd = self._params.get("SPCruiseSpeedOffset", return_default=True)
+    self.cruise_speed_offset_ms = max(-5, min(5, raw_spd)) * CV.KPH_TO_MS
+
+  def _display_reference_speed(self, ret: structs.CarState) -> float:
+    # The number on the speedometer (see speed_renderer.py), which is what the driver is aiming at.
+    if not self._true_v_ego_ui:
+      return ret.vEgoCluster
+    if self._live_speed_correction:
+      return max(0.0, ret.vEgo - self.cruise_speed_offset_ms)
+    return ret.vEgo
 
   @staticmethod
   def _stalk_samples(cp: CANParser) -> list[int]:
@@ -109,8 +133,10 @@ class CarStateExt:
       # In DISENGAGE mode with ACC active, suppress: UP_1 cancels Rivian ACC natively
       # and pcmDisable is stripped by mads.update_events(), leaving MADS in Mode B.
       # Generating lkas here would also fire manualSteeringRequired and kill MADS.
+      # The brake mode comes from alternativeExperience, which card sets after this object is built.
+      disengage_on_brake = bool(self.CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE)
       if vdm == 1 and self.vdm_user_adas_request not in (1, 2):
-        if not (self.steering_mode_on_brake == MadsSteeringModeOnBrake.DISENGAGE and ret.cruiseState.enabled):
+        if not (disengage_on_brake and ret.cruiseState.enabled):
           self._lkas_pending = True
 
       # Signal UP_2 state via altButton2 so car_specific.py can fire lkasDisable
@@ -160,6 +186,12 @@ class CarStateExt:
       self.increase_button = cp_park.vl["WheelButtons_Fwd"]["RightButton_RightClick"] == 2
       self.decrease_button = cp_park.vl["WheelButtons_Fwd"]["RightButton_LeftClick"] == 2
 
+      # pick up a display preference changed while parked without needing a new drive
+      self._speed_pref_counter += 1
+      if self._speed_pref_counter >= 100:  # ~1 s at the 100 Hz car loop
+        self._speed_pref_counter = 0
+        self._refresh_speed_prefs()
+
       self.increase_counter = self.increase_counter + 1 if self.increase_button else 0
       self.decrease_counter = self.decrease_counter + 1 if self.decrease_button else 0
 
@@ -168,17 +200,25 @@ class CarStateExt:
       long_press_step = 10.0 if metric else 5.0
       set_speed_converted = self.set_speed * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH)
 
+      offset = self.cruise_button_offset
       if self.increase_button:
         if self.increase_counter % 66 == 0:
-          self.set_speed = (int(math.ceil((set_speed_converted + 1) / long_press_step)) * long_press_step) * conversion
-        elif not prev_increase_button:
+          self._increase_long_pressed = True
+          self.set_speed = (int(math.ceil((set_speed_converted + 1 - offset) / long_press_step)) * long_press_step + offset) * conversion
+      elif prev_increase_button:
+        # trailing edge: a press that never became a long press is the single-step press
+        if not self._increase_long_pressed:
           self.set_speed += conversion
+        self._increase_long_pressed = False
 
       if self.decrease_button:
         if self.decrease_counter % 66 == 0:
-          self.set_speed = (int(math.floor((set_speed_converted - 1) / long_press_step)) * long_press_step) * conversion
-        elif not prev_decrease_button:
+          self._decrease_long_pressed = True
+          self.set_speed = (int(math.floor((set_speed_converted - 1 - offset) / long_press_step)) * long_press_step + offset) * conversion
+      elif prev_decrease_button:
+        if not self._decrease_long_pressed:
           self.set_speed -= conversion
+        self._decrease_long_pressed = False
 
       # VDM_UserAdasRequest: 0=IDLE, 1=UP_1, 2=UP_2, 3=DOWN_1, 4=DOWN_2
       #
@@ -206,7 +246,7 @@ class CarStateExt:
           self._resume_eligible = True
 
       if not ret.cruiseState.enabled:
-        self.set_speed = ret.vEgoCluster
+        self.set_speed = self._display_reference_speed(ret)
 
       # Everything below is driven by a STALK edge, so it runs once per sample.
       for sample in self._stalk_samples(cp):
@@ -229,7 +269,7 @@ class CarStateExt:
 
         if sample_down and not self._prev_stalk_down and not self._resume_eligible:
           # Mimic Rivian ACC: tapping stalk down snaps set speed to current speed (never decreases)
-          self.set_speed = max(self.set_speed, ret.vEgoCluster)
+          self.set_speed = max(self.set_speed, self._display_reference_speed(ret))
 
         self._prev_stalk_down2 = sample_down2
         self._prev_stalk_down = sample_down
@@ -255,13 +295,13 @@ class CarStateExt:
       self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
       ret.cruiseState.speed = self.set_speed
 
-    if self.CP.enableBsm:
+    if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
       ret.leftBlindspot = cp_park.vl["BSM_BlindSpotIndicator_Fwd"]["BSM_BlindSpotIndicator_Left"] != 0
       ret.rightBlindspot = cp_park.vl["BSM_BlindSpotIndicator_Fwd"]["BSM_BlindSpotIndicator_Right"] != 0
 
     return button_events
 
-  def update(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> None:
+  def update_ext(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> None:
     button_events = []
 
     if self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE:
@@ -271,7 +311,9 @@ class CarStateExt:
     # Silent on a healthy drive; see acc_fault_recorder.py for what it emits and why.
     self.acc_fault_recorder.update(ret, can_parsers[Bus.pt], can_parsers[Bus.cam])
 
-    button_events.extend(self.update_stalk_controls(ret, can_parsers))
+    # The MADS stalk is part of "Use enhanced Rivian MADS". Off, MADS is stock: no stalk toggle.
+    if self.CP_SP.flags & RivianFlagsSP.ENHANCED_MADS:
+      button_events.extend(self.update_stalk_controls(ret, can_parsers))
     ret.buttonEvents = button_events
 
   @staticmethod
