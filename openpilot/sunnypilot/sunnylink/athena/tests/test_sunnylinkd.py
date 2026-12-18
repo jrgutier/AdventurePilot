@@ -92,3 +92,10 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
       assert key in sunnylinkd.OFFROAD_ONLY_PARAMS, key
     # changeable while driving when live torque override is on, so not parked-only
     assert "TorqueParamsOverrideLatAccelFactor" not in sunnylinkd.OFFROAD_ONLY_PARAMS
+
+  def test_toggleLogUpload_survives_session_process(self):
+    sunnylinkd.DISALLOW_LOG_UPLOAD.clear()
+    session = sunnylinkd.fork(sunnylinkd.toggleLogUpload, False)
+    session.join()
+    assert sunnylinkd.DISALLOW_LOG_UPLOAD.is_set()
+    sunnylinkd.DISALLOW_LOG_UPLOAD.clear()
