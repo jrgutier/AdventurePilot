@@ -57,15 +57,6 @@ class LongitudinalPlannerSP:
     self.output_a_target = 0.
     self.stop_hold = StopHold()
 
-  # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
-  @property
-  def output_should_stop(self) -> bool:
-    return self.stop_hold.should_stop
-
-  @output_should_stop.setter
-  def output_should_stop(self, should_stop: bool) -> None:
-    self.stop_hold.update(should_stop)
-
     # Very Aggressive: cached toggle, refreshed on the same slow cadence the other SP toggles
     # use (see lateral_load_governor._update_params). Never read per frame -- the value feeds
     # the MPC weights at 20 Hz.
@@ -94,6 +85,15 @@ class LongitudinalPlannerSP:
       self._spd_ewa = float(raw_spd)
       self._gps_service = get_gps_location_service(_params)
       self._params = _params
+
+  # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
+  @property
+  def output_should_stop(self) -> bool:
+    return self.stop_hold.should_stop
+
+  @output_should_stop.setter
+  def output_should_stop(self, should_stop: bool) -> None:
+    self.stop_hold.update(should_stop)
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     # Aim at the set speed as GPS measures it, not as the wheels report it.
