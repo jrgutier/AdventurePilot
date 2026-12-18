@@ -29,6 +29,7 @@ class FakeParams:
 class _Parser:
   def __init__(self, vl):
     self.vl = vl
+    self.vl_all = {msg: {sig: [val] for sig, val in sigs.items()} for msg, sigs in vl.items()}
 
 
 def _make(true_speed=False, live_correction=False, offset_kph=0, comma4=False, **params):
