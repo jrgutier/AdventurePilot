@@ -14,10 +14,12 @@ import numpy as np
 
 
 def offtrack_curvature(curvature: float, wheelbase: float, gain: float) -> float:
-  radius = 1. / abs(curvature) if curvature else math.inf
-  if gain <= 0. or not wheelbase < radius < math.inf:
+  # Worked in curvature k = 1/r: the cut-in r - sqrt(r^2 - L^2) is r * x^2 / (1 + sqrt(1 - x^2)) with x = L*k, so a
+  # near-zero curvature neither divides by zero nor overflows r^2 (r^2 overflows below |k| ~ 1e-154).
+  x = wheelbase * curvature
+  if gain <= 0. or not math.isfinite(curvature) or abs(x) >= 1.:
     return curvature
-  return math.copysign(1. / (radius + gain * (radius - math.sqrt(radius ** 2 - wheelbase ** 2))), curvature)
+  return curvature / (1. + gain * x * x / (1. + math.sqrt(1. - x * x)))
 
 
 class RivianOfftrack:

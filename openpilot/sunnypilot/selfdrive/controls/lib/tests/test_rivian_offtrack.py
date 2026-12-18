@@ -43,6 +43,14 @@ def test_leaves_straight_and_impossible_turns_alone():
   assert offtrack_curvature(1 / 10, 3.45, 0.0) == 1 / 10
 
 
+def test_tiny_and_non_finite_curvature_pass_through():
+  # the radius form overflowed r**2 here and would have crashed controlsd
+  assert offtrack_curvature(1e-200, 3.45, 0.5) == pytest.approx(1e-200)
+  assert offtrack_curvature(-1e-200, 3.45, 0.5) == pytest.approx(-1e-200)
+  assert math.isnan(offtrack_curvature(float('nan'), 3.45, 0.5))
+  assert offtrack_curvature(math.inf, 3.45, 0.5) == math.inf
+
+
 def test_off_by_default_other_brands_and_lateral_off():
   assert _offtrack(enabled=False).update(1 / 10, True) == 1 / 10
   assert _offtrack(brand="tesla").update(1 / 10, True) == 1 / 10
